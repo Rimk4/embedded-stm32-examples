@@ -2,12 +2,15 @@
 
 ETH_HandleTypeDef heth;
 
-// Дескрипторы и кольцевые буферы Ethernet DMA в памяти SRAM D2 (0x30000000)
-__attribute__((section(".eth_dma"))) ETH_DMADescTypeDef DMARxDscrTab[4];
-__attribute__((section(".eth_dma"))) ETH_DMADescTypeDef DMATxDscrTab[4];
-__attribute__((section(".eth_dma"))) uint8_t Rx_Buff[4][1536];
+// Выделяем дескрипторы и буферы в .eth_dma (SRAM D2)
+// ETH_RX_DESC_CNT и ETH_TX_DESC_CNT уже равны 4 в stm32h7xx_hal_eth.h
+__attribute__((section(".eth_dma"), aligned(32))) ETH_DMADescTypeDef DMARxDscrTab[ETH_RX_DESC_CNT];
+__attribute__((section(".eth_dma"), aligned(32))) ETH_DMADescTypeDef DMATxDscrTab[ETH_TX_DESC_CNT];
+__attribute__((section(".eth_dma"), aligned(32))) uint8_t Rx_Buff[ETH_RX_DESC_CNT][1536];
 
-__attribute__((section(".eth_dma"))) static uint8_t eth_tx_buf[1536];
+__attribute__((section(".eth_dma"), aligned(32))) static uint8_t eth_tx_buf[1536];
+
+static volatile uint16_t eth_tx_len = 0;
 
 static void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
@@ -48,10 +51,8 @@ static void LAN8742_Init(void) {
     HAL_Delay(50);
 }
 
-static volatile uint16_t eth_tx_len = 0;
-
 int main(void) {
-    // Аппаратный запуск светодиодов
+    // Включение LED (Зеленый PB0 ON, Красный PB14 OFF)
     *((volatile uint32_t *)(0x58024400UL + 0xE0)) |= (1UL << 1) | (1UL << 4);
     for (volatile int i = 0; i < 500; i++);
     *((volatile uint32_t *)(0x58020400UL + 0x00)) &= ~((3UL << 0) | (3UL << 28));
@@ -59,9 +60,7 @@ int main(void) {
     *((volatile uint32_t *)(0x58021000UL + 0x00)) &= ~(3UL << 2);
     *((volatile uint32_t *)(0x58021000UL + 0x00)) |= (1UL << 2);
 
-    // Зажигаем Зеленый (PB0)
     *((volatile uint32_t *)(0x58020400UL + 0x18)) = (1UL << 0);
-    // Гасим Красный (PB14)
     *((volatile uint32_t *)(0x58020400UL + 0x18)) = (1UL << (14 + 16));
 
     MPU_Config();
@@ -86,27 +85,30 @@ int main(void) {
             *((volatile uint32_t *)(0x58021000UL + 0x14)) ^= (1UL << 1);
         }
 
-        // 1. ПОТОК: Из USB от Ubuntu -> в физический кабель Ethernet
+        // 1. Поток USB -> Ethernet
         if (eth_tx_len > 0) {
-            // Проверяем: освободил ли DMA предыдущую передачу (бит OWN должен быть 0)
-            if ((DMATxDscrTab[0].DESC3 & ETH_DMATXNDESCWBF_OWN) == 0) {
-                // Адрес буфера данных (в SRAM D2)
-                DMATxDscrTab[0].DESC0 = (uint32_t)eth_tx_buf;
-                DMATxDscrTab[0].DESC1 = 0;
-                // Длина пакета в байтах
-                DMATxDscrTab[0].DESC2 = eth_tx_len;
-                // FD (First Descriptor) | LD (Last Descriptor) | CIC (Checksum Insert) | OWN (Владение DMA)
-                DMATxDscrTab[0].DESC3 = ETH_DMATXNDESCRF_FD | ETH_DMATXNDESCRF_LD | ETH_DMATXNDESCRF_OWN;
+            ETH_BufferTypeDef txBuffer;
+            ETH_TxPacketConfig TxConfig;
 
-                // Указываем DMA на хвост очереди дескрипторов (триггер немедленной отправки)
-                heth.Instance->DMACTDTPR = (uint32_t)&DMATxDscrTab[1];
+            memset(&TxConfig, 0, sizeof(ETH_TxPacketConfig));
+            txBuffer.buffer = eth_tx_buf;
+            txBuffer.len = eth_tx_len;
+            txBuffer.next = NULL;
 
-                eth_tx_len = 0;
-                tud_network_recv_renew(); // Готовы принимать следующий пакет из USB
-            }
+            TxConfig.Attributes = ETH_TX_PACKETS_FEATURES_CRCPAD;
+            TxConfig.CRCPadCtrl = ETH_CRC_PAD_INSERT;
+            TxConfig.ChecksumCtrl = ETH_CHECKSUM_DISABLE;
+            TxConfig.Length = eth_tx_len;
+            TxConfig.TxBuffer = &txBuffer;
+
+            // Небольшой таймаут (5 мс) во избежание зависания
+            HAL_ETH_Transmit(&heth, &TxConfig, 5);
+
+            eth_tx_len = 0;
+            tud_network_recv_renew();
         }
 
-        // ПОТОК 2: Из кабеля Ethernet -> в USB хосту
+        // 2. ПОТОК: Из кабеля Ethernet -> в USB хосту
         void *p_rx = NULL;
         if (HAL_ETH_ReadData(&heth, &p_rx) == HAL_OK && p_rx != NULL) {
             uint32_t rx_len = heth.RxDescList.RxDataLength;
@@ -137,6 +139,21 @@ void tud_network_init_cb(void) {}
 void rndis_class_set_handler(uint8_t *data, int size) {
     (void) data;
     (void) size;
+}
+
+static uint32_t rx_alloc_idx = 0;
+
+/* Вызывается драйвером HAL для передачи нового буфера дескриптору DMA */
+void HAL_ETH_RxAllocateCallback(uint8_t **buff) {
+    *buff = Rx_Buff[rx_alloc_idx];
+    rx_alloc_idx = (rx_alloc_idx + 1) % ETH_RX_DESC_CNT;
+}
+
+/* Вызывается драйвером HAL при успешном приёме пакета */
+void HAL_ETH_RxLinkCallback(void **pStart, void **pEnd, uint8_t *buff, uint16_t Length) {
+    (void)pEnd;
+    (void)Length;
+    *pStart = buff; // Передаём указатель на принятые данные наружу в p_rx
 }
 
 void HAL_ETH_MspInit(ETH_HandleTypeDef *heth_inst) {
@@ -182,33 +199,30 @@ static void MX_ETH_Init(void) {
 
     memset(DMATxDscrTab, 0, sizeof(DMATxDscrTab));
     memset(DMARxDscrTab, 0, sizeof(DMARxDscrTab));
+    memset(&heth, 0, sizeof(ETH_HandleTypeDef));
 
     heth.Instance = ETH;
     heth.Init.MACAddr = mac_addr;
     heth.Init.MediaInterface = HAL_ETH_RMII_MODE;
+    heth.Init.RxBuffLen = 1536;
     heth.Init.TxDesc = DMATxDscrTab;
     heth.Init.RxDesc = DMARxDscrTab;
-    heth.Init.RxBuffLen = 1536;
 
-    HAL_ETH_Init(&heth);
+    if (HAL_ETH_Init(&heth) != HAL_OK) {
+        while(1);
+    }
 
-    // Привязка кольца RX
-    for (uint32_t idx = 0; idx < 4; idx++) {
+    // Инициализируем RX-дескрипторы с ОБЯЗАТЕЛЬНЫМ BackupAddr0!
+    for (uint32_t idx = 0; idx < ETH_RX_DESC_CNT; idx++) {
         DMARxDscrTab[idx].DESC0 = (uint32_t)Rx_Buff[idx];
         DMARxDscrTab[idx].DESC1 = 0;
         DMARxDscrTab[idx].DESC2 = 0;
         DMARxDscrTab[idx].DESC3 = ETH_DMARXNDESCRF_BUF1V | ETH_DMARXNDESCRF_OWN;
+        DMARxDscrTab[idx].BackupAddr0 = (uint32_t)Rx_Buff[idx];
+        DMARxDscrTab[idx].BackupAddr1 = 0;
     }
 
-    // Привязка кольца TX: ядро владеет дескрипторами (OWN = 0)
-    for (uint32_t idx = 0; idx < 4; idx++) {
-        DMATxDscrTab[idx].DESC0 = 0;
-        DMATxDscrTab[idx].DESC1 = 0;
-        DMATxDscrTab[idx].DESC2 = 0;
-        DMATxDscrTab[idx].DESC3 = 0;
-    }
-
-    // Режим Promiscuous (принимать абсолютно все сетевые пакеты)
+    // Promiscuous режим для прозрачного моста
     ETH_MACFilterConfigTypeDef filterConfig = {0};
     filterConfig.PromiscuousMode = ENABLE;
     filterConfig.PassAllMulticast = ENABLE;

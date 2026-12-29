@@ -36,22 +36,23 @@ void SystemInit(void) {}
 __attribute__((section(".isr_vector")))
 void (* const vector_table[])(void) = {
     (void (*)(void))(&_estack),    // 0: Stack pointer
-    Reset_Handler,                   // 1: Reset
-    NMI_Handler,                      // 2: NMI
-    HardFault_Handler,                 // 3: Hard Fault
-    MemManage_Handler,                  // 4: MemManage
-    BusFault_Handler,                    // 5: Bus Fault
-    UsageFault_Handler,                   // 6: Usage Fault
-    0, 0, 0, 0,                           // 7-10: Reserved
-    SVC_Handler,                           // 11: SVCall
-    DebugMon_Handler,                       // 12: Debug Monitor
-    0,                                       // 13: Reserved
-    PendSV_Handler,                           // 14: PendSV
-    SysTick_Handler,                            // 15: SysTick
+    Reset_Handler,                 // 1: Reset
+    NMI_Handler,                   // 2: NMI
+    HardFault_Handler,             // 3: Hard Fault
+    MemManage_Handler,             // 4: MemManage
+    BusFault_Handler,              // 5: Bus Fault
+    UsageFault_Handler,            // 6: Usage Fault
+    0, 0, 0, 0,                    // 7-10: Reserved
+    SVC_Handler,                   // 11: SVCall
+    DebugMon_Handler,              // 12: Debug Monitor
+    0,                             // 13: Reserved
+    PendSV_Handler,                // 14: PendSV
+    SysTick_Handler,               // 15: SysTick
     
     // Внешние прерывания
-    [16 + 61] = ETH_IRQHandler,                  // 61: Ethernet Global Interrupt
-    [16 + 77] = OTG_HS_IRQHandler                // 77: USB OTG HS
+    [16 + 61] = ETH_IRQHandler,    // 61: Ethernet Global Interrupt
+    [16 + 62] = ETH_IRQHandler,    // 62: Ethernet Wakeup (если сработает, обработает тот же хэндлер)
+    [16 + 77] = OTG_HS_IRQHandler  // 77: USB OTG HS
 };
 
 void Reset_Handler(void) {
