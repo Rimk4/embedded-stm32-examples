@@ -1,5 +1,8 @@
 #include <errno.h>
 #include <sys/stat.h>
+#include "main.h"
+
+extern UART_HandleTypeDef huart3;
 
 int _close(int fd) {
     (void)fd;
@@ -17,7 +20,8 @@ int _read(int fd, char *ptr, int len) {
 }
 
 int _write(int fd, char *ptr, int len) {
-    (void)fd; (void)ptr;
+    (void)fd;
+    HAL_UART_Transmit(&huart3, (uint8_t *)ptr, len, HAL_MAX_DELAY);
     return len;
 }
 

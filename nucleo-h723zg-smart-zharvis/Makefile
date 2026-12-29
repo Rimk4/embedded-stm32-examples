@@ -31,7 +31,10 @@ C_SOURCES = \
     Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_flash_ex.c \
     Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_pwr.c \
     Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_pwr_ex.c \
-    Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_gpio.c
+    Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_gpio.c \
+    Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_dma.c \
+    Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_uart.c \
+    Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_uart_ex.c
 
 # Ассемблерные файлы больше не нужны
 ASM_SOURCES =

@@ -11,6 +11,8 @@ extern "C" {
 #define HAL_RCC_MODULE_ENABLED
 #define HAL_FLASH_MODULE_ENABLED
 #define HAL_GPIO_MODULE_ENABLED
+#define HAL_DMA_MODULE_ENABLED
+#define HAL_UART_MODULE_ENABLED
 
 // Опорные частоты генераторов
 #if !defined (HSE_VALUE)
@@ -50,6 +52,8 @@ extern "C" {
 #include "stm32h7xx_hal_cortex.h"
 #include "stm32h7xx_hal_pwr.h"
 #include "stm32h7xx_hal_flash.h"
+#include "stm32h7xx_hal_dma.h"
+#include "stm32h7xx_hal_uart.h"
 
 #define assert_param(expr) ((void)0U)
 
